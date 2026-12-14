@@ -7,17 +7,12 @@ camera shoot in rolls, with Fujifilm's film simulations.
   Lantern's Shoot menu. The camera's picture style and white balance are set
   for that look, so the JPEGs Canon saves already have it: copy them straight
   off the card. ISO stays whatever you set.
+- **See the look straight away** in the camera's playback: it is in the JPEG.
 - **The roll ends.** After the last frame the camera beeps twice and asks for a
-  new roll.
-- **Every photo is listed** in `FUJICAN.CSV` at the top of the card. It opens in
-  Excel, Numbers or Google Sheets:
+  new roll. A photo taken with no roll loaded gets a beep and a reminder.
 
-```
-roll,frame,film,jpeg,raw,folder,taken
-3,12,classicchrome,IMG_0123.JPG,IMG_0123.CR2,100CANON,2026-12-13 14:03:22
-```
-
-Photos taken with no roll loaded are listed with the film `none`.
+The module only changes Canon's settings when you load a roll. It writes no
+files and never touches your photos.
 
 ## The looks
 
@@ -69,12 +64,10 @@ points made up by eye from Fujifilm's descriptions, not measured.
 2. Trash button → **Shoot** tab → **Fuji-Canon** → choose *Look* and *Frames*,
    then **Load new roll**.
 3. Shoot. *Fuji-Canon* in the menu shows how many frames are left.
-4. On the computer, the photos are in `DCIM/100CANON/` and the list is
-   `FUJICAN.CSV` at the top of the card.
+4. On the computer, the photos are in `DCIM/100CANON/`.
 
 The roll is remembered when you switch the camera off normally. If the
-battery comes out while the camera is on, the frame count may be lost:
-`FUJICAN.CSV` still has every photo.
+battery comes out while the camera is on, the frame count may be lost.
 
 ## Remove it
 

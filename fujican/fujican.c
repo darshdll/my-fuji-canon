@@ -5,14 +5,8 @@
  * white balance for that look, so the JPEGs Canon saves already have it:
  * they are ready to copy off the card. ISO stays whatever you set.
  *
- * Every photo is also written to FUJICAN.CSV at the top of the card, so
- * you can check which look it was taken with:
- *
- *   roll,frame,film,jpeg,raw,folder,taken
- *   3,12,classicchrome,IMG_0123.JPG,IMG_0123.CR2,100CANON,2026-12-13 14:03:22
- *
  * When the roll is full the camera beeps twice and asks for a new roll.
- * Photos taken with no roll loaded are logged with the film "none".
+ * A photo taken with no roll loaded gets a beep and a reminder.
  *
  * The JPEG's look comes from Canon's own picture engine, the way a Fujifilm
  * "recipe" does: contrast, saturation, colour tone, sharpness and white
@@ -32,7 +26,6 @@
 #include <menu.h>
 #include <config.h>
 #include <fio-ml.h>
-#include <fileprefix.h>
 #include <property.h>
 #include <propvalues.h>
 #include <lens.h>
@@ -41,8 +34,6 @@
 #include <notify_box.h>
 
 extern int ml_started;          /* Magic Lantern sets this once it has finished starting */
-
-#define LOG_PATH "FUJICAN.CSV"  /* at the top of the card */
 
 /* ------------------------------------------------------------ the films */
 
@@ -58,7 +49,6 @@ extern int ml_started;          /* Magic Lantern sets this once it has finished 
 struct film
 {
     const char *name;           /* shown in the menu */
-    const char *key;            /* written to the CSV */
     int picstyle;
     int contrast;               /* -4 .. 4 */
     int sharpness;              /*  0 .. 7 */
@@ -75,23 +65,23 @@ struct film
  * them again. */
 static const struct film films[] =
 {
-    /* name               key             style         con sha sat tone  kelvin  gm  ba */
-    { "Provia",           "provia",        PS_STANDARD,   0,  3,  0,  0,   5500,   0,  0 },
-    { "Velvia",           "velvia",        PS_LANDSCAPE,  2,  3,  3,  0,   5500,  -1,  0 },
-    { "Astia",            "astia",         PS_STANDARD,  -1,  3,  1,  1,   5500,   0,  0 },
-    { "Classic Chrome",   "classicchrome", PS_NEUTRAL,    1,  2, -2,  0,   5500,  -1,  0 },
-    { "Reala Ace",        "realaace",      PS_STANDARD,   1,  3,  1,  0,   5500,   0,  0 },
-    { "PRO Neg. Hi",      "proneghi",      PS_PORTRAIT,   1,  2,  0,  0,   5500,   0,  0 },
-    { "PRO Neg. Std",     "pronegstd",     PS_PORTRAIT,  -1,  2, -1,  0,   5500,   0,  0 },
-    { "Classic Neg.",     "classicneg",    PS_STANDARD,   2,  3, -1, -1,   5500,   2, -1 },
-    { "Nostalgic Neg.",   "nostalgicneg",  PS_STANDARD,   1,  2,  0,  1,   5500,   0,  4 },
-    { "Eterna",           "eterna",        PS_NEUTRAL,   -3,  1, -3,  0,   5500,   1, -1 },
-    { "Eterna Bleach BP", "eternabb",      PS_NEUTRAL,    3,  2, -4,  0,   5500,   0,  0 },
-    { "Acros",            "acros",         PS_MONO,       2,  4,  0,  0,   5500,   0,  0 },
-    { "Monochrome",       "monochrome",    PS_MONO,       0,  3,  0,  0,   5500,   0,  0 },
+    /* name               style         con sha sat tone  kelvin  gm  ba */
+    { "Provia",           PS_STANDARD,   0,  3,  0,  0,   5500,   0,  0 },
+    { "Velvia",           PS_LANDSCAPE,  2,  3,  3,  0,   5500,  -1,  0 },
+    { "Astia",            PS_STANDARD,  -1,  3,  1,  1,   5500,   0,  0 },
+    { "Classic Chrome",   PS_NEUTRAL,    1,  2, -2,  0,   5500,  -1,  0 },
+    { "Reala Ace",        PS_STANDARD,   1,  3,  1,  0,   5500,   0,  0 },
+    { "PRO Neg. Hi",      PS_PORTRAIT,   1,  2,  0,  0,   5500,   0,  0 },
+    { "PRO Neg. Std",     PS_PORTRAIT,  -1,  2, -1,  0,   5500,   0,  0 },
+    { "Classic Neg.",     PS_STANDARD,   2,  3, -1, -1,   5500,   2, -1 },
+    { "Nostalgic Neg.",   PS_STANDARD,   1,  2,  0,  1,   5500,   0,  4 },
+    { "Eterna",           PS_NEUTRAL,   -3,  1, -3,  0,   5500,   1, -1 },
+    { "Eterna Bleach BP", PS_NEUTRAL,    3,  2, -4,  0,   5500,   0,  0 },
+    { "Acros",            PS_MONO,       2,  4,  0,  0,   5500,   0,  0 },
+    { "Monochrome",       PS_MONO,       0,  3,  0,  0,   5500,   0,  0 },
     /* Sepia: in Canon's menu set Picture Style > User Def. 1 > Detail set to
      * Monochrome with Toning effect: Sepia, once. ML can't set toning itself. */
-    { "Sepia",            "sepia",         PS_USER1,      0,  3,  0,  0,   5500,   0,  0 },
+    { "Sepia",            PS_USER1,      0,  3,  0,  0,   5500,   0,  0 },
 };
 #define NFILMS COUNT(films)
 
@@ -116,12 +106,9 @@ static CONFIG_INT("fujican.shot",    frames_shot,  0);
 /* ------------------------------------------------------------ state */
 
 static int last_file    = -1;   /* Canon's number of the last photo we have seen */
-static int last_folder  = -1;   /* and the DCIM folder it went into (100, 101, ...) */
-static int write_failed = 0;    /* the last write to the card didn't work */
 static volatile int load_due = 0;   /* "Load new roll" was pressed: our task does it */
 
 static int saves_jpeg() { return pic_quality & 0x10000; }
-static int saves_raw()  { return pic_quality & 0x60000; }
 
 /* ------------------------------------------------------------ the camera */
 
@@ -165,7 +152,6 @@ static void load_roll()
 
     /* what Canon has saved so far isn't on this roll */
     last_file = get_shooting_card()->file_number;
-    last_folder = get_shooting_card()->folder_number;
 
     beep();
     if (!saves_jpeg())
@@ -174,62 +160,17 @@ static void load_roll()
         NotifyBox(4000, "Roll %d loaded: %s, %d frames", roll_number, films[roll_film].name, roll_length);
 }
 
-/* ------------------------------------------------------------ the log */
-
-static void format_now(char *buf, int size)
-{
-    struct tm now;
-    LoadCalendarFromRTC(&now);  /* the camera's own clock */
-    snprintf(buf, size, "%04d-%02d-%02d %02d:%02d:%02d",
-             now.tm_year + 1900, now.tm_mon + 1, now.tm_mday,
-             now.tm_hour, now.tm_min, now.tm_sec);
-}
-
-static void write_line(int roll, int frame, const char *film, int folder, int number)
-{
-    char when[24], jpeg[16], raw[16], line[128];
-    const char *prefix = get_file_prefix();
-
-    format_now(when, sizeof(when));
-    snprintf(jpeg, sizeof(jpeg), "%s%04d.JPG", prefix, number);
-    snprintf(raw,  sizeof(raw),  "%s%04d.CR2", prefix, number);
-    snprintf(line, sizeof(line), "%d,%d,%s,%s,%s,%03d%s,%s\n",
-             roll, frame, film,
-             saves_jpeg() ? jpeg : "", saves_raw() ? raw : "",
-             folder, get_dcim_dir_suffix(), when);
-
-    uint32_t size;
-    int is_new = FIO_GetFileSize(LOG_PATH, &size) != 0;     /* non-zero: no such file yet */
-
-    FILE *f = FIO_CreateFileOrAppend(LOG_PATH);
-    if (!f)
-    {
-        write_failed = 1;
-        return;
-    }
-    if (is_new)
-    {
-        const char *header = "roll,frame,film,jpeg,raw,folder,taken\n";
-        FIO_WriteFile(f, header, strlen(header));
-    }
-    FIO_WriteFile(f, line, strlen(line));
-    FIO_CloseFile(f);
-    write_failed = 0;
-}
-
 /* One photo has been saved by Canon */
-static void photo_taken(int folder, int number)
+static void photo_taken()
 {
     if (!roll_loaded)
     {
-        write_line(0, 0, "none", folder, number);
         beep();
         NotifyBox(3000, "No roll loaded: Shoot menu > Fuji-Canon > Load new roll");
         return;
     }
 
     frames_shot++;
-    write_line(roll_number, frames_shot, films[roll_film].key, folder, number);
 
     if (!saves_jpeg())
         NotifyBox(4000, "Frame %d has no JPEG. Set Image quality to RAW+L", frames_shot);
@@ -243,21 +184,16 @@ static void photo_taken(int folder, int number)
 }
 
 /* Canon adds 1 to its file number for every photo it saves. If the number
- * has moved since we last looked, each photo in between counts: that way a
- * burst of shots is counted too. */
+ * has moved since we last looked, each step counts as one photo: that way
+ * a burst of shots is counted too. */
 static void check_for_new_photos()
 {
-    struct card_info *card = get_shooting_card();
-    int now = card->file_number;
-    int folder = card->folder_number;
-
+    int now = get_shooting_card()->file_number;
     if (now == last_file)
         return;
 
     int prev = last_file;
-    int prev_folder = last_folder;
     last_file = now;
-    last_folder = folder;
 
     int count = now - prev;
     if (count < 0)
@@ -265,14 +201,8 @@ static void check_for_new_photos()
     if (prev < 0 || count > 50)
         return;                 /* card swapped or counter reset: start again from here */
 
-    for (int i = 1; i <= count; i++)
-    {
-        int number = (prev + i - 1) % 9999 + 1;
-        /* after IMG_9999 Canon starts a new folder; the photos from before
-         * that are still in the old one */
-        int in_folder = (now < prev && number > now) ? prev_folder : folder;
-        photo_taken(in_folder, number);
-    }
+    for (int i = 0; i < count; i++)
+        photo_taken();
 }
 
 static void fujican_task()
@@ -281,7 +211,6 @@ static void fujican_task()
         msleep(100);
 
     last_file = get_shooting_card()->file_number;
-    last_folder = get_shooting_card()->folder_number;
 
     while (!ml_shutdown_requested)      /* until the camera is switched off */
     {
@@ -308,8 +237,6 @@ static MENU_UPDATE_FUNC(roll_update)
     {
         MENU_SET_VALUE("No roll");
     }
-    if (write_failed)
-        MENU_SET_WARNING(MENU_WARN_ADVICE, "Couldn't write FUJICAN.CSV. Is the card full or locked?");
 }
 
 static MENU_SELECT_FUNC(load_select)
@@ -330,7 +257,7 @@ static struct menu_entry fujican_menu[] =
         .select   = menu_open_submenu,
         .update   = roll_update,
         .icon_type = IT_SUBMENU,
-        .help     = "Load a roll with a Fujifilm look. Every photo is listed in FUJICAN.CSV.",
+        .help     = "Load a roll with a Fujifilm look: 36, 24 or 12 frames.",
         .children = (struct menu_entry[]) {
             {
                 .name    = "Look",
