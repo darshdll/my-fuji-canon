@@ -1,0 +1,38 @@
+name: Build fujican
+
+# Builds fujican.mo on GitHub's computers, so you don't have to install a
+# compiler. Runs on every push, or by hand: Actions > Build fujican > Run workflow.
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # Magic Lantern's module build still needs distutils (gone in 3.12)
+
+      - name: Get the ARM compiler and Magic Lantern's source
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
+          python -m pip install -q docutils
+          git clone -q --filter=blob:none https://github.com/reticulatedpines/magiclantern_simplified.git ml
+          # the commit Magic Lantern's 2025-06-20 build for the 600D (1.0.2) was made from,
+          # so the module fits the autoexec.bin on your card
+          git -C ml checkout -q ed3e7c0dfacfdeaf3349dee73edf9e3621217462
+
+      - name: Build the module
+        run: |
+          cp -r fujican ml/modules/fujican
+          make -C ml/modules/fujican
+          ls -l ml/modules/fujican/build/fujican.mo
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fujican-module
+          path: ml/modules/fujican/build/fujican.mo
